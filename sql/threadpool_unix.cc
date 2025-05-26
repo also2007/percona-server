@@ -400,6 +400,7 @@ inline bool connection_is_high_prio(const connection_t &c) noexcept {
            c.thd->mdl_context.has_locks() ||
            c.thd->global_read_lock.is_acquired() ||
            c.thd->backup_tables_lock.is_acquired() ||
+           c.thd->is_admin_connection() ||  // Admin connection is high prio
            c.thd->mdl_context.has_locks(MDL_key::USER_LEVEL_LOCK) ||
            c.thd->mdl_context.has_locks(MDL_key::LOCKING_SERVICE)));
 }
@@ -993,8 +994,13 @@ static void queue_put(thread_group_t *thread_group, connection_t *connection) {
 
   mysql_mutex_lock(&thread_group->mutex);
   connection->tickets = connection->thd->variables.threadpool_high_prio_tickets;
-  thread_group->queue.push_back(connection);
-
+  // put new admin connection into high prio queue instead of normal
+  // to be able to login when threadpool is exhausted
+  if (connection->thd->is_admin_connection()) {
+    thread_group->high_prio_queue.push_back(connection);
+  } else {
+    thread_group->queue.push_back(connection);
+  }
   if (thread_group->active_thread_count == 0)
     wake_or_create_thread(thread_group, connection->thd->is_admin_connection());
 
